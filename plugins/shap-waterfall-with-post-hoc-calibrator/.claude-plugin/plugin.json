@@ -1,0 +1,20 @@
+{
+  "name": "shap-waterfall-with-post-hoc-calibrator",
+  "description": "Diagnose and fix per-instance SHAP waterfall charts in production dashboards where a post-hoc calibrator (isotonic regression, Platt scaling) sits between the raw model and the displayed score — Final bar matches chip, bar signs preserved, no rescale.",
+  "version": "1.0.0",
+  "author": {
+    "name": "wan-huiyan"
+  },
+  "repository": "https://github.com/wan-huiyan/shap-waterfall-calibrator-skill",
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "claude-code-skill",
+    "shap",
+    "model-explainability",
+    "isotonic-regression",
+    "calibration",
+    "xgboost",
+    "ml-dashboards"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "wan-huiyan-shap-waterfall-calibrator-skill",
+  "description": "Render SHAP waterfall charts correctly when a post-hoc calibrator (isotonic / Platt) sits between the model and the displayed score — the rescale-to-fit bug, the negative-scale guard anti-pattern, and the point-by-point calibrated-path fix.",
+  "owner": {
+    "name": "wan-huiyan"
+  },
+  "plugins": [
+    {
+      "name": "shap-waterfall-with-post-hoc-calibrator",
+      "source": "./plugins/shap-waterfall-with-post-hoc-calibrator",
+      "description": "Diagnose and fix per-instance SHAP waterfall charts in production dashboards where a post-hoc calibrator sits between the raw model and the displayed score — Final bar matches chip, bar signs preserved, no rescale.",
+      "version": "1.0.0"
+    }
+  ]
+}
