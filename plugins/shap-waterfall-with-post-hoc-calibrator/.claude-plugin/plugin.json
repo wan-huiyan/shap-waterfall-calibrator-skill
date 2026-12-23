@@ -1,7 +1,7 @@
 {
   "name": "shap-waterfall-with-post-hoc-calibrator",
-  "description": "Diagnose and fix per-instance SHAP waterfall charts in production dashboards where a post-hoc calibrator (isotonic regression, Platt scaling) sits between the raw model and the displayed score — Final bar matches chip, bar signs preserved, no rescale.",
-  "version": "1.0.0",
+  "description": "SHAP waterfall charts that end at the calibrated score: a tested numpy function and a skill for diagnosing rescale-to-fit sign flips.",
+  "version": "1.1.0",
   "author": {
     "name": "wan-huiyan"
   },

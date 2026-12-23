@@ -14,13 +14,14 @@ description: |
   flip bug, why a "negative-scale guard" workaround trades one inconsistency
   for another, and the correct fix: apply the calibrator point-by-point to
   the cumulative-probability path so every bar lives in calibrated space
-  (Final == chip by isotonic monotonicity; signs preserved by monotonicity).
+  (Final == chip; no bar points against its SHAP value, though flat steps
+  in the calibrator can give a zero-height bar).
   Includes a low-dependency-cost pattern for shipping the calibrator to
   consumer services (extract `IsotonicRegression.X_thresholds_` and
   `y_thresholds_` to JSON, reproduce `predict()` via `np.interp` exactly).
 author: wan-huiyan
-version: 1.0.0
-date: 2026-05-15
+version: 1.1.0
+date: 2026-12-23
 ---
 
 # SHAP waterfall with a post-hoc calibrator
@@ -81,38 +82,55 @@ space.**
 
 ## Correct approach: apply the calibrator point-by-point
 
-The principled fix is to walk every cumulative probability through the
-production calibrator, so the entire chart lives in calibrated probability
-space:
+The fix is to walk every cumulative probability through the production
+calibrator, so the whole chart is in calibrated probability. Use the tested
+function that ships with this skill
+(`scripts/calibrated_waterfall.py`, numpy only) rather than writing it again:
 
 ```python
-def walk_calibrated_path(base_value, sorted_features, calibrator):
-    """Returns the cumulative calibrated-probability path (length N+1)."""
-    raw_probs = [sigmoid(base_value)]
-    running_logit = base_value
-    for f in sorted_features:  # sorted by |shap_value| desc
-        running_logit += f.shap_value
-        raw_probs.append(sigmoid(running_logit))
-    return calibrator.predict(raw_probs) * 100  # → percentages
+import sys; sys.path.insert(0, "${CLAUDE_SKILL_DIR}/scripts")
+from calibrated_waterfall import calibrated_waterfall
+
+w = calibrated_waterfall(base_value, shap_values,      # both in log-odds
+                         calibrator.predict,           # raw probability -> calibrated
+                         score=chip_score)
+# w.base, then one bar w.deltas[k] for feature w.order[k], ending at w.final
 ```
 
-Then for each bar, `delta_pp_i = calibrated_path[i+1] - calibrated_path[i]`.
+In a consumer service, copy the file next to the renderer. Probabilities are
+0 to 1, so scale by 100 where you draw.
+
+At its core:
+
+```python
+order = np.argsort(-np.abs(shap_values), kind="stable")
+logits = base_value + np.concatenate([[0.0], np.cumsum(shap_values[order])])
+path = calibrate(1 / (1 + np.exp(-logits)))
+deltas = np.diff(path)        # one bar per feature
+```
 
 ### Why this works
 
-- **Final bar lands at the chip exactly** (modulo float rounding): by
-  construction `calibrated_path[-1] = calibrator(sigmoid(base + Σall_shap))
-  = calibrator(model_output) = chip score`. This is the same formula the
-  scoring job writes to the predictions table.
-- **Bar signs preserved**: isotonic regression is monotonic, so if
-  `raw_probs[i+1] > raw_probs[i]` (a positive SHAP contribution under
-  sigmoid), then `calibrator(raw_probs[i+1]) >= calibrator(raw_probs[i])`,
-  i.e. the delta has the same sign as `shap_value` (sigmoid is monotonic
-  too; both compositions preserve sign).
-- **No rescale, no guard needed**: the two failure modes from Approaches
-  1 and 2 are eliminated structurally.
+- **Final bar lands at the chip** (to float rounding): `path[-1] =
+  calibrator(sigmoid(base + Σall_shap)) = calibrator(model_output) = chip score`.
+  Passing `score=` makes the function raise if it does not, which catches a
+  calibrator from another model version.
+- **Never the wrong sign**: sigmoid is increasing and isotonic regression never
+  decreases, so a positive SHAP value cannot give a downward bar, nor a negative
+  one an upward bar.
+- **No rescale, no guard**: the failures in Approaches 1 and 2 cannot happen.
 
-### Caveats the literature flags
+### Flat steps give zero-height bars
+
+Isotonic regression is a staircase with flat parts. A feature that moves the raw
+probability inside one flat part does not move the score, so its bar has zero
+height even though its SHAP value is not zero. So the test is "never the wrong
+sign", not "same sign". This can be most of the chart: in this repo's example
+(calibrator fitted on 110 rows) 687 of 999 non-zero SHAP values gave a zero bar.
+A Platt (sigmoid) calibrator on the same rows gave none. Show zero bars as "no
+change to the score", and fit isotonic on enough rows.
+
+### Other caveats
 
 - **Additivity in log-odds space is lost.** SHAP's additive property
   (`Σshap = model_output - E[model_output]`) holds in raw log-odds, not
@@ -127,19 +145,10 @@ Then for each bar, `delta_pp_i = calibrated_path[i+1] - calibrated_path[i]`.
   the largest contributions where the curve is steepest. Walking in a
   different order produces different per-bar deltas (totals agree). Pin
   the walk order in tests so changes are flagged.
-- **The SHAP maintainers' documented position is "don't do this."**
-  GitHub issues #899 and #1196 in `slundberg/shap` requested
-  `CalibratedClassifierCV` support and were closed as "not planned."
-  Discussion #4057 explicitly states isotonic regression "violates one of
-  the core assumptions of SHAP: the model output must have semantic
-  meaning in terms of expected prediction" and recommends explaining the
-  **uncalibrated** model, then presenting the calibrated probability
-  separately. The approach in this skill consciously chooses
-  **visual coherence (Final == chip)** over the maintainer-canonical
-  "explain on raw, show calibrated separately" pattern. Both are
-  defensible; pick based on audience (non-ML stakeholders generally
-  prefer the coherent chart, ML auditors generally prefer the canonical
-  split).
+- **Another option is to explain the raw model and show the calibrated
+  probability separately.** The chart then stays additive in log-odds and its
+  last bar does not equal the score. Pick by audience: readers who expect the
+  chart to end at the score need the calibrated walk.
 - **The principled alternative is KernelSHAP on the composed pipeline.**
   Wrap `f' = calibrator ∘ sigmoid ∘ model` as a black-box and call
   `shap.KernelExplainer(f', background_data).shap_values(x)`. Result:
@@ -153,7 +162,7 @@ Then for each bar, `delta_pp_i = calibrated_path[i+1] - calibrated_path[i]`.
 
 A typical concern: the scoring job has sklearn, but the dashboard service
 that renders the waterfall doesn't (and adding it inflates the container
-~30MB + imposes pickle-version compatibility constraints). Solution:
+and pickle-version constraints). Solution:
 **extract the isotonic-regression thresholds to JSON, reproduce
 `predict()` via `np.interp`:**
 
@@ -181,23 +190,28 @@ calibrated = np.interp(
 )
 ```
 
-**Verify exact reproduction.** Across 20 random samples per label, the
-`np.interp` output should equal `IsotonicRegression.predict()` to within
-1e-9. If you see any drift, your isotonic regressor isn't a pure step
-function (rare — check whether it was fit with `out_of_bounds='clip'`
-and `increasing=True`).
+**Why this reproduces it.** `IsotonicRegression.predict` is linear
+interpolation between its thresholds, so `np.interp` matches it when the
+regressor was fitted with `out_of_bounds="clip"` (the default, `"nan"`, returns
+NaN outside the fitted range where `np.interp` clips). Check on a grid after
+every extraction:
 
-The same `X_thresholds_` / `y_thresholds_` trick works for ANY
-piecewise-linear or piecewise-constant sklearn artifact (IsotonicRegression,
-Platt scaling reframed, etc.). Won't work for non-piecewise calibrators
-(temperature scaling, beta calibration — those need their own params).
+```python
+probe = np.linspace(0, 1, 1001)
+assert np.allclose(np.interp(probe, spec["X_thresholds"], spec["y_thresholds"]),
+                   calib.predict(probe), atol=1e-9)
+```
+
+This works for piecewise-linear calibrators such as isotonic regression. Platt
+scaling, temperature scaling and beta calibration are smooth curves: export
+their parameters and write the formula instead.
 
 ## Verification
 
 1. **Final bar lands at chip:** the last element of the calibrated path
    should equal `score * 100` within ±0.01pp (float rounding only).
-2. **Bar signs match shap_value:** if `shap_value > 0`, delta_pp > 0
-   (assuming non-zero shap). This holds by isotonic + sigmoid monotonicity.
+2. **No bar points against its SHAP value:** `delta * shap_value >= 0` for
+   every bar. Zero is allowed (flat steps).
 3. **No "negative-scale guard" in the renderer code.** If you see a
    `rawScale < 0 ? 1.0 : rawScale` pattern or similar, the rescale-to-fit
    approach is still in play and the underlying composition is wrong.
@@ -226,27 +240,13 @@ Platt scaling reframed, etc.). Won't work for non-piecewise calibrators
 - Guo et al. 2017, "On Calibration of Modern Neural Networks" (ICML) —
   temperature scaling, calibration vs accuracy tradeoffs
 - ["Beyond Additivity: Sparse Isotonic Shapley Regression toward
-  Nonlinear Explainability"](https://arxiv.org/html/2512.03112)
-  (Springer DAMI 2026; arXiv:2512.03112) — formalizes the additivity-loss
-  problem when composing SHAP with monotonic post-hoc transforms.
-  Proposes Sparse Isotonic Shapley Regression as a framework that
-  learns a monotonic T(·) restoring additivity in a transformed space.
-  Cite this when the order-of-walk + non-additivity caveat is questioned.
-- SHAP library — practitioner threads, no canonical fix in the library
-  itself:
-  - [Issue #899](https://github.com/slundberg/shap/issues/899) —
-    TreeExplainer + CalibratedClassifierCV, closed as "not planned"
-  - [Issue #1196](https://github.com/slundberg/shap/issues/1196) —
-    same request, also closed
-  - [Discussion #4057](https://github.com/shap/shap/discussions/4057) —
-    SHAP + isotonic regression: maintainers' position is to explain
-    the uncalibrated model and present calibrated probability separately
-  - [Issue #238](https://github.com/slundberg/shap/issues/238) —
-    origin of `link="logit"` parameter (the closest existing precedent
-    for non-linear cumulative composition in SHAP visualizations)
+  Nonlinear Explainability"](https://arxiv.org/abs/2512.03112)
+  (arXiv:2512.03112) — on attributions when the payoff is not additive;
+  proposes learning a monotonic transform that restores additivity.
 - [SHAP waterfall plot docs](https://shap.readthedocs.io/en/latest/example_notebooks/api_examples/plots/waterfall.html)
-  — `link="logit"` for log-odds → probability composition; silent on
-  additional calibration layers
+- Related user questions in the SHAP repo:
+  [#899](https://github.com/shap/shap/issues/899),
+  [#1196](https://github.com/shap/shap/issues/1196)
 
 ## Notes
 
@@ -257,6 +257,5 @@ Platt scaling reframed, etc.). Won't work for non-piecewise calibrators
   fallback to latest artifact" with warning log keeps the dashboard
   rendering during the gap, but the math will be slightly off until you
   re-run the extraction script.
-- Verified on a production XGBoost + sklearn IsotonicRegression pipeline
-  (May 2026). Final bar matched chip within 0.01pp across the served
-  instance population.
+- The repo's `proof/before_after.py` shows the sign flip and the fix on a public
+  dataset.
