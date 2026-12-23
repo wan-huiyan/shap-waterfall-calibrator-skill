@@ -1,0 +1,23 @@
+scikit-learn 1.7.2, shap 0.54.1, numpy 2.5.5
+rows explained: 111, bars with a non-zero SHAP value: 999
+rows where the rescale factor is negative (every bar flips): 9
+rescale to fit: bars pointing against their SHAP value: 81
+calibrated walk: bars pointing against their SHAP value: 0
+calibrated walk: zero-height bars with a non-zero SHAP value (flat steps): 687
+calibrated walk: largest gap between last bar and score: 2.4e-15
+isotonic fitted on 110 rows, 14 thresholds
+same walk with a Platt (sigmoid) calibrator: wrong-sign bars 0, zero-height bars 0
+
+row shown (the negative-factor row with the largest rescaled bar): test row 67
+raw probability 0.483, score shown to the user 0.417, rescale factor -1.46
+feature     SHAP  raw bar  rescaled  calibrated
+bmi       +1.350   +0.308    -0.448      +0.083
+bp        -1.115   -0.249    +0.363      -0.083
+age       -0.311   -0.077    +0.113      +0.000
+s5        +0.155   +0.038    -0.056      +0.000
+s1        +0.098   +0.024    -0.036      +0.000
+s2        -0.030   -0.007    +0.011      +0.000
+s6        -0.025   -0.006    +0.009      +0.000
+s3        -0.014   -0.003    +0.005      +0.000
+s4        -0.001   -0.000    +0.001      +0.000
+sex       +0.000   +0.000    +0.000      +0.000
