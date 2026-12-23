@@ -30,6 +30,9 @@ class Waterfall(NamedTuple):
 
 def calibrated_waterfall(base_value, shap_values, calibrate, score=None, tolerance=1e-6):
     shap_values = np.asarray(shap_values, dtype=float)
+    if np.size(base_value) != 1:
+        raise ValueError("base_value must be one number: pick the entry for the class the "
+                         "SHAP values explain")
     base_value = float(np.ravel(base_value)[0])
     if shap_values.ndim != 1 or shap_values.size == 0:
         raise ValueError("shap_values must be one row of values for one instance")

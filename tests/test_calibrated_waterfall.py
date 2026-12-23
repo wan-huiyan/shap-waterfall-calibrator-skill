@@ -48,6 +48,10 @@ class CalibratedWaterfallTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite"):
             calibrated_waterfall(0.0, [1.0], lambda p: np.full(p.shape, np.nan))
 
+    def test_calibrator_that_returns_percentages_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "between 0 and 1"):
+            calibrated_waterfall(0.0, [1.0], lambda p: 100 * p)
+
     def test_score_from_another_model_is_refused(self):
         with self.assertRaisesRegex(ValueError, "wrong"):
             calibrated_waterfall(0.0, [1.0], calibrate, score=0.99)
@@ -56,6 +60,11 @@ class CalibratedWaterfallTest(unittest.TestCase):
         for shap in ([], [[1.0, 2.0]], [np.nan]):
             with self.subTest(shap=shap), self.assertRaises(ValueError):
                 calibrated_waterfall(0.0, shap, calibrate)
+
+    def test_one_base_value_per_class_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "one number"):
+            calibrated_waterfall([-1.0, 1.0], [0.5], calibrate)
+        self.assertEqual(calibrated_waterfall([0.0], [0.2], calibrate).base, 0.2)
 
     def test_thresholds_with_np_interp_match_isotonic_regression(self):
         try:
